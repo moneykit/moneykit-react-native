@@ -37,7 +37,7 @@ public class ConnectModule: Module {
         }
         .runOnQueue(.main)
 
-         AsyncFunction("continueFlow") { (from: String) in
+         AsyncFunction("continueFlow") { (from: String, _: String?) in
             guard let url = URL(string: from) else {
                 throw InvalidOauthURLException()
             }

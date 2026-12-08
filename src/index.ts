@@ -1,9 +1,17 @@
 import { EventEmitter, Subscription } from "expo-modules-core";
 
 import Connect from "./Connect";
-import { ConnectConfiguration } from "./Connect.types";
+import {
+  ConnectCallbacks,
+  ConnectConfiguration,
+  ContinueFlowOptions,
+} from "./Connect.types";
 
-export { ConnectConfiguration } from "./Connect.types";
+export {
+  ConnectCallbacks,
+  ConnectConfiguration,
+  ContinueFlowOptions,
+} from "./Connect.types";
 
 type EventName = "onSuccess" | "onExit" | "onEvent";
 
@@ -24,7 +32,7 @@ let subscriptions: Subscription[] = [];
 const addListenerWithCleanup = (
   emitter: EventEmitter,
   eventName: EventName,
-  listener: Function
+  listener: Function,
 ) => {
   subscriptions.push(
     emitter.addListener(eventName, (...args: unknown[]) => {
@@ -36,9 +44,22 @@ const addListenerWithCleanup = (
       if (isExitOrSuccessEvent) {
         clearSubscriptions();
       }
-    })
+    }),
   );
 };
+
+function registerListeners({
+  onSuccess,
+  onExit,
+  onEvent,
+}: Partial<ConnectCallbacks>) {
+  const emitter = new EventEmitter(Connect);
+  clearSubscriptions();
+
+  if (onSuccess) addListenerWithCleanup(emitter, "onSuccess", onSuccess);
+  if (onExit) addListenerWithCleanup(emitter, "onExit", onExit);
+  if (onEvent) addListenerWithCleanup(emitter, "onEvent", onEvent);
+}
 
 export async function presentLinkFlow({
   onSuccess,
@@ -46,18 +67,17 @@ export async function presentLinkFlow({
   onEvent,
   linkSessionToken,
 }: ConnectConfiguration) {
-  const emitter = new EventEmitter(Connect);
-  clearSubscriptions();
-
-  addListenerWithCleanup(emitter, "onSuccess", onSuccess);
-  addListenerWithCleanup(emitter, "onExit", onExit);
-  if (onEvent) addListenerWithCleanup(emitter, "onEvent", onEvent);
+  registerListeners({ onSuccess, onExit, onEvent });
 
   return await Connect.presentLinkFlow({ linkSessionToken });
 }
 
-export async function continueFlow(url: string) {
-  return await Connect.continueFlow(url);
+export async function continueFlow(url: string, options?: ContinueFlowOptions) {
+  if (options && (options.onSuccess || options.onExit || options.onEvent)) {
+    registerListeners(options);
+  }
+
+  return await Connect.continueFlow(url, options?.linkSessionToken ?? null);
 }
 
 function clearSubscriptions() {

@@ -48,45 +48,97 @@ class ConnectModule : Module() {
     )
 
     AsyncFunction("presentLinkFlow") { config: Configuration ->
-      linkHandler = createLinkHandler(config.linkSessionToken)
-
-      linkHandler?.presentLinkFlow(currentActivity)
+      handlePresentLinkFlow(config.linkSessionToken)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("continueFlow") { urlString: String ->
-      val url = Uri.parse(urlString)
-      linkHandler?.continueFlow(currentActivity, url)
+    AsyncFunction("continueFlow") { urlString: String, linkSessionToken: String? ->
+      handleContinueFlow(urlString, linkSessionToken)
     }.runOnQueue(Queues.MAIN)
   }
 
-  private fun createLinkHandler(linkSessionToken: String): MkLinkHandler? {
-    try {
-      val configuration = MkConfiguration(
-        sessionToken = linkSessionToken,
-        onSuccess = { handleConnectSuccess(it) },
-        onExit = { handleConnectExit(null) },
-        onEvent = { handleConnectEvent(it) }
-      )
+  private fun tokenStore(): LinkSessionTokenStore? {
+    val context = appContext.reactContext ?: appContext.currentActivity?.applicationContext
+    return context?.let { LinkSessionTokenStore(it) }
+  }
 
-      return MkLinkHandler(configuration)
-    } catch (error: MkConfiguration.ConfigurationError) {
-      sendEvent(onExit, mapOf(
-//      "identifier" to error.identifier,
-        "displayedMessage" to error.message,
-//        "requestId" to error.requestId
-      ))
-      return null
+  private fun handlePresentLinkFlow(linkSessionToken: String) {
+    val handler = createLinkHandler(linkSessionToken)
+    linkHandler = handler
+    if (handler != null) {
+      tokenStore()?.save(linkSessionToken)
+      handler.presentLinkFlow(currentActivity)
+    } else {
+      tokenStore()?.clear()
+    }
+  }
+
+  private fun handleContinueFlow(urlString: String, linkSessionToken: String?) {
+    val url = Uri.parse(urlString)
+    val existingHandler = linkHandler
+    if (existingHandler != null) {
+      existingHandler.continueFlow(currentActivity, url)
+      return
+    }
+
+    val explicitToken = linkSessionToken?.takeIf { it.isNotBlank() }
+    val tokenToRestore = explicitToken ?: tokenStore()?.loadValid() ?: return
+
+    val configuration = try {
+      createConfiguration(tokenToRestore)
     } catch (error: Exception) {
-      sendEvent(onExit, mapOf(
+      tokenStore()?.clear()
+      if (explicitToken != null) {
+        emitConfigurationError(error)
+      }
+      return
+    }
+
+    // Ignore unrelated deep links when restoring from persisted storage after process death.
+    if (explicitToken == null && !isMatchingRedirectUri(url, configuration.redirectUri)) {
+      return
+    }
+
+    val restoredHandler = MkLinkHandler(configuration)
+    linkHandler = restoredHandler
+    if (explicitToken != null) {
+      tokenStore()?.save(tokenToRestore)
+    }
+    restoredHandler.continueFlow(currentActivity, url)
+  }
+
+  private fun createConfiguration(linkSessionToken: String): MkConfiguration {
+    return MkConfiguration(
+      sessionToken = linkSessionToken,
+      onSuccess = { handleConnectSuccess(it) },
+      onExit = { handleConnectExit(it) },
+      onEvent = { handleConnectEvent(it) }
+    )
+  }
+
+  private fun emitConfigurationError(error: Exception) {
+    sendEvent(onExit, mapOf(
 //      "identifier" to error.identifier,
-        "displayedMessage" to error.message,
-//        "requestId" to error.requestId
-      ))
-      return null
+      "displayedMessage" to error.message,
+//      "requestId" to error.requestId
+    ))
+  }
+
+  private fun createLinkHandler(linkSessionToken: String): MkLinkHandler? {
+    return try {
+      MkLinkHandler(createConfiguration(linkSessionToken))
+    } catch (error: MkConfiguration.ConfigurationError) {
+      emitConfigurationError(error)
+      null
+    } catch (error: Exception) {
+      emitConfigurationError(error)
+      null
     }
   }
 
   private fun handleConnectSuccess(successType: MkLinkSuccessType) {
+    tokenStore()?.clear()
+    linkHandler = null
+
     when (successType) {
       is MkLinkSuccessType.Linked ->
         sendEvent(onSuccess, successType.institution.toMap())
@@ -97,6 +149,9 @@ class ConnectModule : Module() {
   }
 
   private fun handleConnectExit(error: MkLinkError?) {
+    tokenStore()?.clear()
+    linkHandler = null
+
     if (error == null) {
       sendEvent(onExit)
       return

@@ -19,7 +19,7 @@ export default {
       }: ConnectConfiguration) {
         throw new CodedError('UNAVAILABLE', 'Connect not available');
       },
-      async continueFlow(url: string) {
+      async continueFlow(url: string, linkSessionToken?: string | null) {
         throw new CodedError('UNAVAILABLE', 'Connect not available');
       }
 };
