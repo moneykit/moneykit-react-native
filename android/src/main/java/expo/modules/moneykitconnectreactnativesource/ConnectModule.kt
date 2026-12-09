@@ -149,7 +149,6 @@ class ConnectModule : Module() {
 
     val restoredHandler = MkLinkHandler(configuration)
     setActiveFlow(ActiveFlow(token = flowToken, handler = restoredHandler, restoredFromUrl = urlString))
-    ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
     if (explicitToken != null) {
       tokenStore()?.save(tokenToRestore, configuration.redirectUri)
     }
@@ -159,6 +158,7 @@ class ConnectModule : Module() {
       setActiveFlow(null)
       throw error
     }
+    ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
     return true
   }
 
