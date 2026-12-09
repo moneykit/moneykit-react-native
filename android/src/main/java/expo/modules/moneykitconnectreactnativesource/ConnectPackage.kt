@@ -8,7 +8,6 @@ import android.os.Looper
 import expo.modules.core.interfaces.Package
 import expo.modules.core.interfaces.ReactActivityLifecycleListener
 import java.lang.ref.WeakReference
-import java.util.concurrent.atomic.AtomicReference
 
 class ConnectPackage : Package {
   override fun createReactActivityLifecycleListeners(
@@ -65,18 +64,20 @@ internal class ConnectActivityLifecycleListener(
   )
 
   companion object {
-    private val pendingRestore = AtomicReference<ReplacedIntent?>(null)
+    private var pendingRestore: ReplacedIntent? = null
 
+    @Synchronized
     private fun recordReplacedIntent(activity: Activity, redirect: Intent) {
       val currentIntent = activity.intent ?: return
-      pendingRestore.updateAndGet { existing ->
-        val original = if (existing?.activityRef?.get() === activity) existing.original else currentIntent
-        ReplacedIntent(WeakReference(activity), original, redirect)
-      }
+      val existing = pendingRestore
+      val original = if (existing?.activityRef?.get() === activity) existing.original else currentIntent
+      pendingRestore = ReplacedIntent(WeakReference(activity), original, redirect)
     }
 
     internal fun restoreReplacedIntentIfNeeded() {
-      val pending = pendingRestore.getAndSet(null) ?: return
+      val pending = synchronized(this) {
+        pendingRestore.also { pendingRestore = null }
+      } ?: return
       val activity = pending.activityRef.get() ?: return
       val restore = Runnable {
         if (!activity.isDestroyed && activity.intent === pending.redirect) {
