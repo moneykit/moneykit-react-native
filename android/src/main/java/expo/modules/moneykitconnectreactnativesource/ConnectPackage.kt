@@ -8,6 +8,7 @@ import android.os.Looper
 import expo.modules.core.interfaces.Package
 import expo.modules.core.interfaces.ReactActivityLifecycleListener
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicReference
 
 class ConnectPackage : Package {
   override fun createReactActivityLifecycleListeners(
@@ -43,64 +44,43 @@ internal class ConnectActivityLifecycleListener(
   }
 
   override fun onNewIntent(intent: Intent?): Boolean {
-    if (ConnectModule.hasActiveFlow) {
-      return false
-    }
-    if (intent?.action != Intent.ACTION_VIEW) {
+    if (ConnectModule.hasActiveFlow || intent?.action != Intent.ACTION_VIEW) {
       return false
     }
     val uri = intent.data ?: return false
     val activity = activityRef.get() ?: return false
-    val expectedRedirectUri = LinkSessionTokenStore(activity).loadValidRedirectUri() ?: return false
-    if (!isMatchingRedirectUri(uri, expectedRedirectUri)) {
+    if (!LinkSessionTokenStore(activity).matchesPendingRedirect(uri)) {
       return false
     }
 
-    rememberReplacedIntent(activity, activity.intent, intent)
+    recordReplacedIntent(activity, intent)
     activity.setIntent(intent)
     return false
   }
 
-  companion object {
-    private val lock = Any()
-    private var replacedActivityRef: WeakReference<Activity>? = null
-    private var originalIntent: Intent? = null
-    private var appliedRedirectIntent: Intent? = null
+  private class ReplacedIntent(
+    val activityRef: WeakReference<Activity>,
+    val original: Intent,
+    val redirect: Intent,
+  )
 
-    private fun rememberReplacedIntent(activity: Activity, previous: Intent?, redirect: Intent) {
-      synchronized(lock) {
-        val currentActivity = replacedActivityRef?.get()
-        if (currentActivity !== activity || originalIntent == null) {
-          originalIntent = previous
-        }
-        replacedActivityRef = WeakReference(activity)
-        appliedRedirectIntent = redirect
+  companion object {
+    private val pendingRestore = AtomicReference<ReplacedIntent?>(null)
+
+    private fun recordReplacedIntent(activity: Activity, redirect: Intent) {
+      val currentIntent = activity.intent ?: return
+      pendingRestore.updateAndGet { existing ->
+        val original = if (existing?.activityRef?.get() === activity) existing.original else currentIntent
+        ReplacedIntent(WeakReference(activity), original, redirect)
       }
     }
 
     internal fun restoreReplacedIntentIfNeeded() {
-      val activity: Activity
-      val previous: Intent
-      val redirect: Intent
-      synchronized(lock) {
-        activity = replacedActivityRef?.get() ?: run {
-          clearStateLocked()
-          return
-        }
-        previous = originalIntent ?: run {
-          clearStateLocked()
-          return
-        }
-        redirect = appliedRedirectIntent ?: run {
-          clearStateLocked()
-          return
-        }
-        clearStateLocked()
-      }
-
+      val pending = pendingRestore.getAndSet(null) ?: return
+      val activity = pending.activityRef.get() ?: return
       val restore = Runnable {
-        if (!activity.isDestroyed && activity.intent === redirect) {
-          activity.setIntent(previous)
+        if (!activity.isDestroyed && activity.intent === pending.redirect) {
+          activity.setIntent(pending.original)
         }
       }
       if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -108,12 +88,6 @@ internal class ConnectActivityLifecycleListener(
       } else {
         activity.runOnUiThread(restore)
       }
-    }
-
-    private fun clearStateLocked() {
-      replacedActivityRef = null
-      originalIntent = null
-      appliedRedirectIntent = null
     }
   }
 }

@@ -3,6 +3,11 @@ package expo.modules.moneykitconnectreactnative
 import android.content.Context
 import android.net.Uri
 
+internal data class StoredSession(
+  val token: String,
+  val redirectUri: String?,
+)
+
 internal class LinkSessionTokenStore(context: Context) {
   private val prefs = context.applicationContext.getSharedPreferences(
     PREFS_NAME,
@@ -21,7 +26,7 @@ internal class LinkSessionTokenStore(context: Context) {
       .apply()
   }
 
-  fun loadValid(nowMs: Long = System.currentTimeMillis()): String? {
+  fun loadValid(nowMs: Long = System.currentTimeMillis()): StoredSession? {
     val token = prefs.getString(KEY_SESSION_TOKEN, null)
     val savedAtMs = prefs.getLong(KEY_SAVED_AT_MS, 0L)
     if (token.isNullOrBlank() || savedAtMs <= 0L) {
@@ -32,14 +37,13 @@ internal class LinkSessionTokenStore(context: Context) {
       clear()
       return null
     }
-    return token
+    val redirectUri = prefs.getString(KEY_REDIRECT_URI, null)?.takeIf { it.isNotBlank() }
+    return StoredSession(token = token, redirectUri = redirectUri)
   }
 
-  fun loadValidRedirectUri(nowMs: Long = System.currentTimeMillis()): String? {
-    if (loadValid(nowMs) == null) {
-      return null
-    }
-    return prefs.getString(KEY_REDIRECT_URI, null)?.takeIf { it.isNotBlank() }
+  fun matchesPendingRedirect(incoming: Uri, nowMs: Long = System.currentTimeMillis()): Boolean {
+    val expectedRedirectUri = loadValid(nowMs)?.redirectUri ?: return false
+    return isMatchingRedirectUri(incoming, expectedRedirectUri)
   }
 
   fun clear() {
@@ -69,6 +73,9 @@ internal fun isMatchingRedirectUri(incoming: Uri, expectedRedirectUri: String): 
     return false
   }
   if (!expected.host.orEmpty().equals(incoming.host.orEmpty(), ignoreCase = true)) {
+    return false
+  }
+  if (expected.port != incoming.port) {
     return false
   }
   val expectedPath = expected.path.orEmpty().trimEnd('/')
