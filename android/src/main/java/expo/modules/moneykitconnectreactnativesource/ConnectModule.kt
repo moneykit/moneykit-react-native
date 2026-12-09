@@ -26,6 +26,16 @@ class ConnectModule : Module() {
 
   private var linkHandler: MkLinkHandler? = null
 
+  // Identifies the current link flow, so a finished flow cannot deliver a second result.
+  // It does not separate overlapping flows: the MoneyKit SDK sends WebView results through the
+  // process-wide MkLinkHandler.current, so a late event from an older WebView reaches the newest
+  // handler's callbacks and passes this check.
+  private var activeFlowId = 0
+
+  // The redirect that restored the current handler after process death. A cold start can deliver it
+  // twice, for example through both the initial URL and a link listener.
+  private var restoredFromUrl: String? = null
+
   private val onSuccess = "onSuccess"
   private val onEvent = "onEvent"
   private val onExit = "onExit"
@@ -50,8 +60,8 @@ class ConnectModule : Module() {
       handlePresentLinkFlow(config.linkSessionToken)
     }.runOnQueue(Queues.MAIN)
 
-    AsyncFunction("continueFlow") { urlString: String, linkSessionToken: String? ->
-      handleContinueFlow(urlString, linkSessionToken)
+    AsyncFunction("continueFlow") { urlString: String, linkSessionToken: String?, canRestore: Boolean ->
+      handleContinueFlow(urlString, linkSessionToken, canRestore)
     }.runOnQueue(Queues.MAIN)
   }
 
@@ -61,57 +71,74 @@ class ConnectModule : Module() {
   }
 
   private fun handlePresentLinkFlow(linkSessionToken: String) {
-    val handler = createLinkHandler(linkSessionToken)
+    // Resolve the activity first so a missing activity does not leave a saved session behind.
+    val activity = currentActivity
+    val flowId = ++activeFlowId
+    restoredFromUrl = null
+    val handler = createLinkHandler(linkSessionToken, flowId)
     linkHandler = handler
     if (handler != null) {
       tokenStore()?.save(linkSessionToken)
-      handler.presentLinkFlow(currentActivity)
+      handler.presentLinkFlow(activity)
     } else {
       tokenStore()?.clear()
     }
   }
 
-  private fun handleContinueFlow(urlString: String, linkSessionToken: String?) {
+  private fun handleContinueFlow(urlString: String, linkSessionToken: String?, canRestore: Boolean): Boolean {
+    val activity = currentActivity
     val url = Uri.parse(urlString)
     val existingHandler = linkHandler
     if (existingHandler != null) {
-      existingHandler.continueFlow(currentActivity, url)
-      return
+      if (urlString == restoredFromUrl) {
+        return true
+      }
+      existingHandler.continueFlow(activity, url)
+      return true
+    }
+
+    // Without a JavaScript success listener, a restored flow would finish and its result would be lost.
+    if (!canRestore) {
+      return false
     }
 
     val explicitToken = linkSessionToken?.takeIf { it.isNotBlank() }
-    val tokenToRestore = explicitToken ?: tokenStore()?.loadValid() ?: return
+    val tokenToRestore = explicitToken ?: tokenStore()?.loadValid() ?: return false
 
+    val flowId = activeFlowId + 1
     val configuration = try {
-      createConfiguration(tokenToRestore)
+      createConfiguration(tokenToRestore, flowId)
     } catch (error: Exception) {
       if (explicitToken == null) {
         tokenStore()?.clear()
       } else {
         emitConfigurationError(error)
       }
-      return
+      return false
     }
 
     // Ignore unrelated deep links when restoring from persisted storage after process death.
     if (explicitToken == null && !isMatchingRedirectUri(url, configuration.redirectUri)) {
-      return
+      return false
     }
 
     val restoredHandler = MkLinkHandler(configuration)
+    activeFlowId = flowId
     linkHandler = restoredHandler
+    restoredFromUrl = urlString
     if (explicitToken != null) {
       tokenStore()?.save(tokenToRestore)
     }
-    restoredHandler.continueFlow(currentActivity, url)
+    restoredHandler.continueFlow(activity, url)
+    return true
   }
 
-  private fun createConfiguration(linkSessionToken: String): MkConfiguration {
+  private fun createConfiguration(linkSessionToken: String, flowId: Int): MkConfiguration {
     return MkConfiguration(
       sessionToken = linkSessionToken,
-      onSuccess = { handleConnectSuccess(it) },
-      onExit = { handleConnectExit(it) },
-      onEvent = { handleConnectEvent(it) }
+      onSuccess = { if (flowId == activeFlowId) handleConnectSuccess(it) },
+      onExit = { if (flowId == activeFlowId) handleConnectExit(it) },
+      onEvent = { if (flowId == activeFlowId) handleConnectEvent(it) }
     )
   }
 
@@ -124,18 +151,25 @@ class ConnectModule : Module() {
     ))
   }
 
-  private fun createLinkHandler(linkSessionToken: String): MkLinkHandler? {
+  private fun createLinkHandler(linkSessionToken: String, flowId: Int): MkLinkHandler? {
     return try {
-      MkLinkHandler(createConfiguration(linkSessionToken))
+      MkLinkHandler(createConfiguration(linkSessionToken, flowId))
     } catch (error: Exception) {
       emitConfigurationError(error)
       null
     }
   }
 
-  private fun handleConnectSuccess(successType: MkLinkSuccessType) {
-    tokenStore()?.clear()
+  private fun finishFlow() {
+    // Ending the flow ignores any further callback for it, so its result reaches JavaScript once.
+    activeFlowId++
     linkHandler = null
+    restoredFromUrl = null
+    tokenStore()?.clear()
+  }
+
+  private fun handleConnectSuccess(successType: MkLinkSuccessType) {
+    finishFlow()
 
     when (successType) {
       is MkLinkSuccessType.Linked ->
@@ -147,8 +181,7 @@ class ConnectModule : Module() {
   }
 
   private fun handleConnectExit(error: MkLinkError?) {
-    tokenStore()?.clear()
-    linkHandler = null
+    finishFlow()
 
     if (error == null) {
       sendEvent(onExit)

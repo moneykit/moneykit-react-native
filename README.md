@@ -71,4 +71,14 @@ With Expo Linking, `useURL()` provides the initial URL and subsequent deep links
 await continueFlow(url, { onSuccess, onExit });
 ```
 
-Use the same success and exit handling as in `presentLinkFlow`. The callbacks passed to `continueFlow` override the corresponding callbacks for an active flow. Omitted callbacks retain their current values.
+Use the same success and exit handling as in `presentLinkFlow`. If a flow started by `presentLinkFlow` is still active in the current JavaScript runtime, it keeps its own callbacks and those passed to `continueFlow` are ignored. They are used only when no flow is active, such as after Android has ended the app process.
+
+The SDK restores a saved session only when an `onSuccess` callback is registered, so that the link result is not lost. If you call `continueFlow(url)` without callbacks and no flow is active, the session is not restored and a warning is logged.
+
+`continueFlow` resolves to `true` when it passed the redirect to a link flow, and to `false` when there was no flow to continue. You can use `false` to offer the user a way to start linking again.
+
+If you pass `linkSessionToken` to `continueFlow`, the SDK does not check the URL against your redirect URI. Pass only MoneyKit redirect URLs in that case.
+
+On Android, `onExit` now receives a `LinkError` with `identifier`, `displayedMessage` and `requestId` when the flow ends with an error, as it does on iOS.
+
+The pending session token is stored in app-private preferences for up to 60 minutes and removed when the flow ends. To keep it out of Android Auto Backup, exclude the `com.moneykit.connect.reactnative.session.xml` shared preferences file in your backup rules.

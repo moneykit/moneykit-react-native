@@ -37,12 +37,17 @@ public class ConnectModule: Module {
         }
         .runOnQueue(.main)
 
-         AsyncFunction("continueFlow") { (from: String, _: String?) in
+         AsyncFunction("continueFlow") { (from: String, _: String?, _: Bool) -> Bool in
             guard let url = URL(string: from) else {
                 throw InvalidOauthURLException()
             }
 
-            self.linkHandler?.continueFlow(from: url)
+            guard let linkHandler = self.linkHandler else {
+                return false
+            }
+
+            linkHandler.continueFlow(from: url)
+            return true
         }
         .runOnQueue(.main)
     }

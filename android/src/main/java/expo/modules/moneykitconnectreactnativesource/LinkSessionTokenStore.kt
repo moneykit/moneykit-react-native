@@ -46,7 +46,8 @@ internal class LinkSessionTokenStore(context: Context) {
     private const val KEY_SESSION_TOKEN = "link_session_token"
     private const val KEY_SAVED_AT_MS = "saved_at_ms"
 
-    // Matches MoneyKit's server-side link session expiry (60 minutes).
+    // MoneyKit link session tokens expire 60 minutes after they are issued. The token is saved
+    // later than that, so a token near this limit may already be expired when it is restored.
     internal const val SESSION_TTL_MS = 60L * 60L * 1000L
   }
 }
