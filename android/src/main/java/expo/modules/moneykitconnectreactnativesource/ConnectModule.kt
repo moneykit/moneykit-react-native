@@ -68,7 +68,6 @@ class ConnectModule : Module() {
 
     OnDestroy {
       setActiveFlow(null)
-      ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
     }
   }
 
