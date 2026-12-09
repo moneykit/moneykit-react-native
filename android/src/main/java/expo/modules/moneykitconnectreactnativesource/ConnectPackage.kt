@@ -74,10 +74,15 @@ internal class ConnectActivityLifecycleListener(
       pendingRestore = ReplacedIntent(WeakReference(activity), original, redirect)
     }
 
-    internal fun restoreReplacedIntentIfNeeded() {
+    internal fun restoreReplacedIntentIfNeeded(matchingUrl: String? = null) {
       val pending = synchronized(this) {
-        pendingRestore.also { pendingRestore = null }
-      } ?: return
+        val current = pendingRestore ?: return
+        if (matchingUrl != null && current.redirect.dataString != matchingUrl) {
+          return
+        }
+        pendingRestore = null
+        current
+      }
       val activity = pending.activityRef.get() ?: return
       val restore = Runnable {
         if (!activity.isDestroyed && activity.intent === pending.redirect) {

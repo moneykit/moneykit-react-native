@@ -68,6 +68,7 @@ class ConnectModule : Module() {
 
     OnDestroy {
       setActiveFlow(null)
+      ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
     }
   }
 
@@ -119,11 +120,15 @@ class ConnectModule : Module() {
 
     // Without a JavaScript success listener, a restored flow would finish and its result would be lost.
     if (!canRestore) {
+      ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded(urlString)
       return false
     }
 
     val explicitToken = linkSessionToken?.takeIf { it.isNotBlank() }
-    val tokenToRestore = explicitToken ?: tokenStore()?.loadValid()?.token ?: return false
+    val tokenToRestore = explicitToken ?: tokenStore()?.loadValid()?.token ?: run {
+      ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded(urlString)
+      return false
+    }
 
     val flowToken = Any()
     val configuration = try {
@@ -134,6 +139,7 @@ class ConnectModule : Module() {
       } else {
         emitConfigurationError(error)
       }
+      ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded(urlString)
       return false
     }
 
@@ -144,6 +150,7 @@ class ConnectModule : Module() {
 
     val restoredHandler = MkLinkHandler(configuration)
     setActiveFlow(ActiveFlow(token = flowToken, handler = restoredHandler, restoredFromUrl = urlString))
+    ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
     if (explicitToken != null) {
       tokenStore()?.save(tokenToRestore, configuration.redirectUri)
     }
