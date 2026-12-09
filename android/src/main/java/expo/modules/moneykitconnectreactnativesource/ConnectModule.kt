@@ -75,10 +75,12 @@ class ConnectModule : Module() {
     val activity = currentActivity
     val flowId = ++activeFlowId
     restoredFromUrl = null
-    val handler = createLinkHandler(linkSessionToken, flowId)
-    linkHandler = handler
-    if (handler != null) {
-      tokenStore()?.save(linkSessionToken)
+    val created = createLinkHandler(linkSessionToken, flowId)
+    linkHandler = created?.second
+    hasActiveFlow = created != null
+    if (created != null) {
+      val (configuration, handler) = created
+      tokenStore()?.save(linkSessionToken, configuration.redirectUri)
       handler.presentLinkFlow(activity)
     } else {
       tokenStore()?.clear()
@@ -125,9 +127,10 @@ class ConnectModule : Module() {
     val restoredHandler = MkLinkHandler(configuration)
     activeFlowId = flowId
     linkHandler = restoredHandler
+    hasActiveFlow = true
     restoredFromUrl = urlString
     if (explicitToken != null) {
-      tokenStore()?.save(tokenToRestore)
+      tokenStore()?.save(tokenToRestore, configuration.redirectUri)
     }
     restoredHandler.continueFlow(activity, url)
     return true
@@ -151,9 +154,10 @@ class ConnectModule : Module() {
     ))
   }
 
-  private fun createLinkHandler(linkSessionToken: String, flowId: Int): MkLinkHandler? {
+  private fun createLinkHandler(linkSessionToken: String, flowId: Int): Pair<MkConfiguration, MkLinkHandler>? {
     return try {
-      MkLinkHandler(createConfiguration(linkSessionToken, flowId))
+      val configuration = createConfiguration(linkSessionToken, flowId)
+      Pair(configuration, MkLinkHandler(configuration))
     } catch (error: Exception) {
       emitConfigurationError(error)
       null
@@ -164,8 +168,15 @@ class ConnectModule : Module() {
     // Ending the flow ignores any further callback for it, so its result reaches JavaScript once.
     activeFlowId++
     linkHandler = null
+    hasActiveFlow = false
     restoredFromUrl = null
     tokenStore()?.clear()
+    ConnectActivityLifecycleListener.restoreReplacedIntentIfNeeded()
+  }
+
+  companion object {
+    @Volatile
+    internal var hasActiveFlow: Boolean = false
   }
 
   private fun handleConnectSuccess(successType: MkLinkSuccessType) {

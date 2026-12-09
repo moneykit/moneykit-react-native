@@ -9,13 +9,14 @@ internal class LinkSessionTokenStore(context: Context) {
     Context.MODE_PRIVATE
   )
 
-  fun save(token: String, nowMs: Long = System.currentTimeMillis()) {
+  fun save(token: String, redirectUri: String? = null, nowMs: Long = System.currentTimeMillis()) {
     if (token.isBlank()) {
       clear()
       return
     }
     prefs.edit()
       .putString(KEY_SESSION_TOKEN, token)
+      .putString(KEY_REDIRECT_URI, redirectUri)
       .putLong(KEY_SAVED_AT_MS, nowMs)
       .apply()
   }
@@ -34,9 +35,17 @@ internal class LinkSessionTokenStore(context: Context) {
     return token
   }
 
+  fun loadValidRedirectUri(nowMs: Long = System.currentTimeMillis()): String? {
+    if (loadValid(nowMs) == null) {
+      return null
+    }
+    return prefs.getString(KEY_REDIRECT_URI, null)?.takeIf { it.isNotBlank() }
+  }
+
   fun clear() {
     prefs.edit()
       .remove(KEY_SESSION_TOKEN)
+      .remove(KEY_REDIRECT_URI)
       .remove(KEY_SAVED_AT_MS)
       .apply()
   }
@@ -44,6 +53,7 @@ internal class LinkSessionTokenStore(context: Context) {
   companion object {
     private const val PREFS_NAME = "com.moneykit.connect.reactnative.session"
     private const val KEY_SESSION_TOKEN = "link_session_token"
+    private const val KEY_REDIRECT_URI = "redirect_uri"
     private const val KEY_SAVED_AT_MS = "saved_at_ms"
 
     // MoneyKit link session tokens expire 60 minutes after they are issued. The token is saved

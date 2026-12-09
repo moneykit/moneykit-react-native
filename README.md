@@ -82,3 +82,5 @@ If you pass `linkSessionToken` to `continueFlow`, the SDK does not check the URL
 On Android, `onExit` now receives a `LinkError` with `identifier`, `displayedMessage` and `requestId` when the flow ends with an error, as it does on iOS.
 
 The pending session token is stored in app-private preferences for up to 60 minutes and removed when the flow ends. To keep it out of Android Auto Backup, exclude the `com.moneykit.connect.reactnative.session.xml` shared preferences file in your backup rules.
+
+In Expo apps, the SDK automatically preserves the OAuth redirect `Intent` when Android delivers it to `MainActivity.onNewIntent` before React Native finishes booting after process death. If you have a bare React Native `MainActivity` that does not use Expo's `ReactActivityDelegateWrapper`, call `setIntent(intent)` inside `onNewIntent(intent)` so `Linking.getInitialURL()` returns the redirect URL on cold start.
