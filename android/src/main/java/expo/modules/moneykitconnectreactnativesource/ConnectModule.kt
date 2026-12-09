@@ -1,6 +1,5 @@
 package expo.modules.moneykitconnectreactnative
 
-import android.content.Context
 import android.net.Uri
 import com.moneykit.connect.MkConfiguration
 import com.moneykit.connect.MkLinkHandler
@@ -86,8 +85,9 @@ class ConnectModule : Module() {
     val configuration = try {
       createConfiguration(tokenToRestore)
     } catch (error: Exception) {
-      tokenStore()?.clear()
-      if (explicitToken != null) {
+      if (explicitToken == null) {
+        tokenStore()?.clear()
+      } else {
         emitConfigurationError(error)
       }
       return
@@ -116,19 +116,17 @@ class ConnectModule : Module() {
   }
 
   private fun emitConfigurationError(error: Exception) {
+    val invalidToken = error is MkConfiguration.ConfigurationError.InvalidSessionToken
     sendEvent(onExit, mapOf(
-//      "identifier" to error.identifier,
-      "displayedMessage" to error.message,
-//      "requestId" to error.requestId
+      "identifier" to if (invalidToken) "invalid_session_token" else "unknown",
+      "displayedMessage" to if (invalidToken) "Invalid link session token" else "Could not configure MoneyKit Connect",
+      "requestId" to null,
     ))
   }
 
   private fun createLinkHandler(linkSessionToken: String): MkLinkHandler? {
     return try {
       MkLinkHandler(createConfiguration(linkSessionToken))
-    } catch (error: MkConfiguration.ConfigurationError) {
-      emitConfigurationError(error)
-      null
     } catch (error: Exception) {
       emitConfigurationError(error)
       null
@@ -158,6 +156,7 @@ class ConnectModule : Module() {
     }
 
     sendEvent(onExit, mapOf(
+      "identifier" to error.errorId,
       "displayedMessage" to error.displayedMessage,
       "requestId" to error.requestId
     ))

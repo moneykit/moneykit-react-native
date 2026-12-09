@@ -5,6 +5,8 @@ import {
   ConnectCallbacks,
   ConnectConfiguration,
   ContinueFlowOptions,
+  LinkError,
+  SuccessPayload,
 } from "./Connect.types";
 
 export {
@@ -12,8 +14,6 @@ export {
   ConnectConfiguration,
   ContinueFlowOptions,
 } from "./Connect.types";
-
-type EventName = "onSuccess" | "onExit" | "onEvent";
 
 /**
  * Holds on to any existing event subscriptions even between link attempts so that
@@ -28,37 +28,24 @@ type EventName = "onSuccess" | "onExit" | "onEvent";
  * prior to beginning any new link.
  */
 let subscriptions: Subscription[] = [];
+let activeCallbacks: Partial<ConnectCallbacks> = {};
 
-const addListenerWithCleanup = (
-  emitter: EventEmitter,
-  eventName: EventName,
-  listener: Function,
-) => {
-  subscriptions.push(
-    emitter.addListener(eventName, (...args: unknown[]) => {
-      // Perform callback
-      listener(...args);
-
-      // Cleanup registered listeners on completion
-      const isExitOrSuccessEvent = ["onExit", "onSuccess"].includes(eventName);
-      if (isExitOrSuccessEvent) {
-        clearSubscriptions();
-      }
-    }),
-  );
-};
-
-function registerListeners({
-  onSuccess,
-  onExit,
-  onEvent,
-}: Partial<ConnectCallbacks>) {
-  const emitter = new EventEmitter(Connect);
+function registerListeners(callbacks: Partial<ConnectCallbacks>) {
   clearSubscriptions();
-
-  if (onSuccess) addListenerWithCleanup(emitter, "onSuccess", onSuccess);
-  if (onExit) addListenerWithCleanup(emitter, "onExit", onExit);
-  if (onEvent) addListenerWithCleanup(emitter, "onEvent", onEvent);
+  activeCallbacks = callbacks;
+  const { onSuccess, onExit, onEvent } = callbacks;
+  const emitter = new EventEmitter(Connect);
+  subscriptions = [
+    emitter.addListener("onSuccess", (payload: SuccessPayload) => {
+      clearSubscriptions();
+      onSuccess?.(payload);
+    }),
+    emitter.addListener("onExit", (error: LinkError | null) => {
+      clearSubscriptions();
+      onExit?.(error);
+    }),
+  ];
+  if (onEvent) subscriptions.push(emitter.addListener("onEvent", onEvent));
 }
 
 export async function presentLinkFlow({
@@ -73,14 +60,20 @@ export async function presentLinkFlow({
 }
 
 export async function continueFlow(url: string, options?: ContinueFlowOptions) {
-  if (options && (options.onSuccess || options.onExit || options.onEvent)) {
-    registerListeners(options);
+  const { onSuccess, onExit, onEvent, linkSessionToken } = options ?? {};
+  if (onSuccess || onExit || onEvent) {
+    registerListeners({
+      onSuccess: onSuccess ?? activeCallbacks.onSuccess,
+      onExit: onExit ?? activeCallbacks.onExit,
+      onEvent: onEvent ?? activeCallbacks.onEvent,
+    });
   }
 
-  return await Connect.continueFlow(url, options?.linkSessionToken ?? null);
+  return await Connect.continueFlow(url, linkSessionToken ?? null);
 }
 
 function clearSubscriptions() {
   subscriptions.forEach((subscription) => subscription.remove());
   subscriptions = [];
+  activeCallbacks = {};
 }

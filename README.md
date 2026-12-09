@@ -60,3 +60,15 @@ No additional set up necessary.
 ### API Example
 
 A simple example of the Connect SDK can be found [here](https://github.com/moneykit/moneykit-react-native/blob/main/example/App.tsx)
+
+### Resume Android OAuth after a cold start
+
+Register your MoneyKit OAuth redirect URI with your app and handle it on startup as well as when the app is already running. On Android, a bank may return to a fresh app process. The SDK can restore the pending link session, and the app must supply its completion callbacks again so it can finish handling the link result.
+
+With Expo Linking, `useURL()` provides the initial URL and subsequent deep links. In your app's deep-link handler, confirm the URL matches your MoneyKit redirect URI, then call:
+
+```ts
+await continueFlow(url, { onSuccess, onExit });
+```
+
+Use the same success and exit handling as in `presentLinkFlow`. The callbacks passed to `continueFlow` override the corresponding callbacks for an active flow. Omitted callbacks retain their current values.

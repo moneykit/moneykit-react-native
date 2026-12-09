@@ -1,15 +1,15 @@
 import { EventEmitter } from "expo-modules-core";
 
 import Connect from "../Connect";
-import { continueFlow, presentLinkFlow } from "../index";
 import { LinkError, LinkEvent, SuccessPayload } from "../Connect.types";
+import { continueFlow, presentLinkFlow } from "../index";
 
 type Listener = (...args: unknown[]) => void;
 
-const listeners = new Map<string, Set<Listener>>();
+const mockListeners = new Map<string, Set<Listener>>();
 
 function emitNativeEvent(eventName: string, ...args: unknown[]) {
-  const registered = listeners.get(eventName);
+  const registered = mockListeners.get(eventName);
   if (!registered) return;
   Array.from(registered).forEach((listener) => listener(...args));
 }
@@ -25,13 +25,13 @@ jest.mock("../Connect", () => ({
 jest.mock("expo-modules-core", () => ({
   EventEmitter: jest.fn().mockImplementation(() => ({
     addListener: jest.fn((eventName: string, listener: Listener) => {
-      if (!listeners.has(eventName)) {
-        listeners.set(eventName, new Set());
+      if (!mockListeners.has(eventName)) {
+        mockListeners.set(eventName, new Set());
       }
-      listeners.get(eventName)!.add(listener);
+      mockListeners.get(eventName)!.add(listener);
       return {
         remove: jest.fn(() => {
-          listeners.get(eventName)?.delete(listener);
+          mockListeners.get(eventName)?.delete(listener);
         }),
       };
     }),
@@ -59,7 +59,7 @@ const samplePayload: SuccessPayload = {
 
 describe("Connect React Native SDK", () => {
   beforeEach(() => {
-    listeners.clear();
+    mockListeners.clear();
     jest.clearAllMocks();
   });
 
@@ -106,7 +106,9 @@ describe("Connect React Native SDK", () => {
       onExit,
     });
 
-    await continueFlow("supermoney-app://mk-oauth?state=oauth_1&status=success");
+    await continueFlow(
+      "supermoney-app://mk-oauth?state=oauth_1&status=success",
+    );
 
     expect(Connect.continueFlow).toHaveBeenCalledWith(
       "supermoney-app://mk-oauth?state=oauth_1&status=success",
@@ -115,6 +117,57 @@ describe("Connect React Native SDK", () => {
 
     emitNativeEvent("onSuccess", samplePayload);
     expect(onSuccess).toHaveBeenCalledWith(samplePayload);
+  });
+
+  it("keeps the original success callback when a warm redirect updates onEvent", async () => {
+    const onSuccess = jest.fn();
+    const originalOnEvent = jest.fn();
+    const updatedOnEvent = jest.fn();
+    await presentLinkFlow({
+      linkSessionToken: "jwt_token",
+      onSuccess,
+      onExit: jest.fn(),
+      onEvent: originalOnEvent,
+    });
+
+    await continueFlow("supermoney-app://mk-oauth", {
+      onEvent: updatedOnEvent,
+    });
+
+    const event = { name: "oauth_completed" };
+    emitNativeEvent("onEvent", event);
+    emitNativeEvent("onSuccess", samplePayload);
+    expect(originalOnEvent).not.toHaveBeenCalled();
+    expect(updatedOnEvent).toHaveBeenCalledWith(event);
+    expect(onSuccess).toHaveBeenCalledTimes(1);
+    expect(onSuccess).toHaveBeenCalledWith(samplePayload);
+  });
+
+  it.each(["onSuccess", "onExit"])(
+    "removes event listeners after %s when only onEvent is supplied",
+    async (terminalEvent) => {
+      const onEvent = jest.fn();
+      await continueFlow("supermoney-app://mk-oauth", { onEvent });
+
+      emitNativeEvent(terminalEvent);
+      emitNativeEvent("onEvent", { name: "after_completion" });
+
+      expect(onEvent).not.toHaveBeenCalled();
+      expect(mockListeners.get("onEvent")?.size).toBe(0);
+    },
+  );
+
+  it("does not reuse the success callback from an exited flow", async () => {
+    const staleOnSuccess = jest.fn();
+    await continueFlow("supermoney-app://mk-oauth", {
+      onSuccess: staleOnSuccess,
+    });
+    emitNativeEvent("onExit", null);
+
+    await continueFlow("supermoney-app://mk-oauth", { onEvent: jest.fn() });
+    emitNativeEvent("onSuccess", samplePayload);
+
+    expect(staleOnSuccess).not.toHaveBeenCalled();
   });
 
   it("registers callbacks on continueFlow for cold-start recovery after process death", async () => {
