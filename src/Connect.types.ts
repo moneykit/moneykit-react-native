@@ -1,8 +1,15 @@
-export type ConnectConfiguration = {
-  linkSessionToken: string;
+export type ConnectCallbacks = {
   onSuccess: (payload: SuccessPayload) => void;
   onExit: (error: LinkError | null) => void;
   onEvent?: (event: LinkEvent) => void;
+};
+
+export type ConnectConfiguration = ConnectCallbacks & {
+  linkSessionToken: string;
+};
+
+export type ContinueFlowOptions = Partial<ConnectCallbacks> & {
+  linkSessionToken?: string;
 };
 
 export type SuccessPayload = {

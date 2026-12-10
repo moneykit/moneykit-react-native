@@ -11,6 +11,9 @@ public class ConnectModule: Module {
 
     private var linkHandler: MKLinkHandler?
 
+    // Identifies the current link flow, so a finished or replaced flow cannot deliver a result.
+    private var activeFlowId = 0
+
     private let onSuccess = "onSuccess"
     private let onEvent = "onEvent"
     private let onExit = "onExit"
@@ -27,35 +30,53 @@ public class ConnectModule: Module {
         )
 
         AsyncFunction("presentLinkFlow") { (value: Configuration) in
-            self.linkHandler = self.createLinkHandler(for: value.linkSessionToken)
-
+            // Resolve the view controller first so a failed presentation leaves no active handler.
             guard let currentViewcontroller = appContext?.utilities?.currentViewController() else {
                 throw MissingCurrentViewControllerException()
             }
 
+            self.activeFlowId += 1
+            self.linkHandler = self.createLinkHandler(
+                for: value.linkSessionToken,
+                flowId: self.activeFlowId
+            )
             self.linkHandler?.presentLinkFlow(on: currentViewcontroller)
         }
         .runOnQueue(.main)
 
-         AsyncFunction("continueFlow") { (from: String) in
+         AsyncFunction("continueFlow") { (from: String, _: String?, _: Bool) -> Bool in
             guard let url = URL(string: from) else {
                 throw InvalidOauthURLException()
             }
 
-            self.linkHandler?.continueFlow(from: url)
+            guard let linkHandler = self.linkHandler else {
+                return false
+            }
+
+            linkHandler.continueFlow(from: url)
+            return true
         }
         .runOnQueue(.main)
     }
 
     // MARK: - Private functions
 
-    private func createLinkHandler(for linkSessionToken: String) -> MKLinkHandler? {
+    private func createLinkHandler(for linkSessionToken: String, flowId: Int) -> MKLinkHandler? {
         do {
             let linkConfiguration =  try MKConfiguration(
                 sessionToken: linkSessionToken,
-                onSuccess: handleConnectSuccess(successType:),
-                onExit: handleConnectExit(error:),
-                onEvent: handleConnectEvent(event:)
+                onSuccess: { [weak self] successType in
+                    guard let self, flowId == self.activeFlowId else { return }
+                    self.handleConnectSuccess(successType: successType)
+                },
+                onExit: { [weak self] error in
+                    guard let self, flowId == self.activeFlowId else { return }
+                    self.handleConnectExit(error: error)
+                },
+                onEvent: { [weak self] event in
+                    guard let self, flowId == self.activeFlowId else { return }
+                    self.handleConnectEvent(event: event)
+                }
             )
 
             return MKLinkHandler(configuration: linkConfiguration)
@@ -76,7 +97,15 @@ public class ConnectModule: Module {
         }
     }
 
+    private func finishFlow() {
+        // Ending the flow ignores any further callback for it, and continueFlow then reports no active flow.
+        activeFlowId += 1
+        linkHandler = nil
+    }
+
     private func handleConnectSuccess(successType: MKLinkSuccessType) {
+        finishFlow()
+
         switch successType {
         case let .linked(linkedInstitution):
             self.sendEvent(self.onSuccess, self.serialize(linkedInstitution) ?? [:])
@@ -88,6 +117,8 @@ public class ConnectModule: Module {
     }
 
     private func handleConnectExit(error: MKLinkError?) {
+        finishFlow()
+
         if let error = error {
             sendEvent(self.onExit, [
                 "identifier": error.errorId,

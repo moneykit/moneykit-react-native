@@ -4,6 +4,7 @@ import {
   continueFlow,
 } from "@moneykit/connect-react-native";
 import * as Linking from "expo-linking";
+import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 
 import Button from "./Button";
@@ -28,9 +29,15 @@ const presentMoneyKit = () => {
 export default function App() {
   const url = Linking.useURL();
 
-  if (url) {
-    continueFlow(url);
-  }
+  useEffect(() => {
+    if (url) {
+      continueFlow(url, {
+        onSuccess: config.onSuccess,
+        onExit: config.onExit,
+        onEvent: config.onEvent,
+      });
+    }
+  }, [url]);
 
   return (
     <View style={styles.container}>
